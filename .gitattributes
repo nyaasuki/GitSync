@@ -1,0 +1,4 @@
+# 仓库内统一 LF，避免 Windows 上 autocrlf 影响 Docker/WSL 构建
+* text=auto eol=lf
+*.png binary
+*.ico binary

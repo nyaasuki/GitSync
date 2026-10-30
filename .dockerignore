@@ -1,0 +1,11 @@
+# 只把构建需要的源码送进构建上下文
+node_modules
+dist
+data
+.env
+.git
+.claude
+docs
+*.exe
+*.log
+admin_password.txt

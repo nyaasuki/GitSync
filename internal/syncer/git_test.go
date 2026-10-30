@@ -1,0 +1,208 @@
+package syncer
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// 这些测试不依赖网络：源和目标都是本地 bare 仓库，用文件路径代替 GitHub / GitLab 地址。
+
+// 隔离开发机的全局 git 配置（提交签名、凭据助手等），测试只用临时仓库
+func TestMain(m *testing.M) {
+	dir, _ := os.MkdirTemp("", "gitsync-test")
+	empty := filepath.Join(dir, "gitconfig")
+	os.WriteFile(empty, nil, 0o644)
+	os.Setenv("GIT_CONFIG_GLOBAL", empty)
+	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t",
+		"GIT_CONFIG_NOSYSTEM=1",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// newSource 建一个带两个分支、一个标签和一个 GitHub 风格 refs/pull 的源仓库，返回 bare 仓库路径和工作区路径
+func newSource(t *testing.T) (bare, work string) {
+	root := t.TempDir()
+	work = filepath.Join(root, "work")
+	bare = filepath.Join(root, "src.git")
+	os.MkdirAll(work, 0o755)
+	git(t, work, "init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(work, "a.txt"), []byte("one"), 0o644)
+	git(t, work, "add", ".")
+	git(t, work, "commit", "-qm", "first")
+	git(t, work, "tag", "v1.0.0")
+	git(t, work, "branch", "dev")
+	git(t, root, "init", "-q", "--bare", bare)
+	git(t, work, "remote", "add", "origin", bare)
+	git(t, work, "push", "-q", "origin", "main", "dev", "v1.0.0")
+	// 模拟 GitHub 的 PR 引用，不应被镜像
+	git(t, work, "push", "-q", "origin", "main:refs/pull/1/head")
+	return bare, work
+}
+
+func newTarget(t *testing.T) string {
+	dst := filepath.Join(t.TempDir(), "dst.git")
+	git(t, filepath.Dir(dst), "init", "-q", "--bare", dst)
+	return dst
+}
+
+func refs(t *testing.T, repo string) []string {
+	out := git(t, repo, "for-each-ref", "--format=%(refname) %(objectname)")
+	lines := strings.Split(out, "\n")
+	sort.Strings(lines)
+	return lines
+}
+
+func filterRefs(rs []string, prefixes ...string) []string {
+	var out []string
+	for _, r := range rs {
+		for _, p := range prefixes {
+			if strings.HasPrefix(r, p) {
+				out = append(out, r)
+			}
+		}
+	}
+	return out
+}
+
+func TestMirrorInitialAndIncremental(t *testing.T) {
+	src, work := newSource(t)
+	dst := newTarget(t)
+	job := Job{SourceURL: src, TargetURL: dst, SyncTags: true, CacheDir: filepath.Join(t.TempDir(), "cache.git")}
+
+	var last Progress
+	res, err := Run(context.Background(), job, func(p Progress) { last = p })
+	if err != nil {
+		t.Fatalf("first sync: %v\nlog:\n%s", err, strings.Join(res.Log, "\n"))
+	}
+	if last.Stage != StageDone || last.Percent != 100 {
+		t.Errorf("final progress = %+v, want done/100", last)
+	}
+	want := filterRefs(refs(t, src), "refs/heads/", "refs/tags/")
+	if got := refs(t, dst); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("target refs mismatch\n got: %v\nwant: %v", got, want)
+	}
+	if res.RefsUpdated != 3 {
+		t.Errorf("RefsUpdated = %d, want 3 (main, dev, v1.0.0)", res.RefsUpdated)
+	}
+
+	// 源端：main 新增提交，删除 dev 分支 —— 第二次同步应增量推送并在目标端删除 dev
+	os.WriteFile(filepath.Join(work, "a.txt"), []byte("two"), 0o644)
+	git(t, work, "commit", "-qam", "second")
+	git(t, work, "push", "-q", "origin", "main", ":dev")
+
+	res, err = Run(context.Background(), job, nil)
+	if err != nil {
+		t.Fatalf("second sync: %v\nlog:\n%s", err, strings.Join(res.Log, "\n"))
+	}
+	want = filterRefs(refs(t, src), "refs/heads/", "refs/tags/")
+	if got := refs(t, dst); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("after incremental sync\n got: %v\nwant: %v", got, want)
+	}
+	if res.RefsUpdated != 2 {
+		t.Errorf("RefsUpdated = %d, want 2 (main updated, dev deleted)", res.RefsUpdated)
+	}
+
+	// 第三次：没有变化
+	res, err = Run(context.Background(), job, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.RefsUpdated != 0 {
+		t.Errorf("no-op sync RefsUpdated = %d, want 0", res.RefsUpdated)
+	}
+}
+
+func TestMirrorWithoutTags(t *testing.T) {
+	src, _ := newSource(t)
+	dst := newTarget(t)
+	job := Job{SourceURL: src, TargetURL: dst, SyncTags: false, CacheDir: filepath.Join(t.TempDir(), "cache.git")}
+	if _, err := Run(context.Background(), job, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range refs(t, dst) {
+		if strings.HasPrefix(r, "refs/tags/") {
+			t.Errorf("tag mirrored although SyncTags=false: %s", r)
+		}
+	}
+}
+
+func TestMirrorFailureReportsGitError(t *testing.T) {
+	src, _ := newSource(t)
+	job := Job{SourceURL: src, TargetURL: filepath.Join(t.TempDir(), "missing.git"), CacheDir: filepath.Join(t.TempDir(), "cache.git")}
+	res, err := Run(context.Background(), job, nil)
+	if err == nil {
+		t.Fatal("expected push to a missing repo to fail")
+	}
+	if !strings.Contains(err.Error(), "推送到 GitLab 失败") {
+		t.Errorf("error = %v", err)
+	}
+	if len(res.Log) == 0 {
+		t.Error("expected log lines on failure")
+	}
+}
+
+func TestCredentialsStayOutOfArgsAndLogs(t *testing.T) {
+	r := &runner{job: Job{TargetAuth: &Credential{URLPrefix: "https://gitlab.example.com/", Username: "oauth2", Token: "glpat-secret"}}}
+	env := strings.Join(r.env(), "\n")
+	if !strings.Contains(env, "GIT_CONFIG_KEY_1=http.https://gitlab.example.com/.extraHeader") {
+		t.Errorf("missing extraHeader env:\n%s", env)
+	}
+	if strings.Contains(env, "glpat-secret") {
+		t.Error("token must be base64-encoded inside the header, not raw")
+	}
+	if got := r.redact("fatal: https://oauth2:glpat-secret@gitlab.example.com"); strings.Contains(got, "glpat-secret") {
+		t.Errorf("redact leaked token: %s", got)
+	}
+}
+
+func TestCountPushedRefs(t *testing.T) {
+	out := "To dst\n*\trefs/heads/a:refs/heads/a\t[new branch]\n=\trefs/heads/b:refs/heads/b\t[up to date]\n+\trefs/heads/c:refs/heads/c\tabc...def (forced update)\n-\t:refs/heads/d\t[deleted]\n!\trefs/heads/e:refs/heads/e\t[rejected]\nDone\n"
+	if n := countPushedRefs(out); n != 3 {
+		t.Errorf("countPushedRefs = %d, want 3", n)
+	}
+}
+
+func TestRemoteNoiseFilter(t *testing.T) {
+	noise := []string{
+		"remote:",
+		"remote: To create a merge request for dev, visit:",
+		"remote:   https://gitlab.example.com/g/p/-/merge_requests/new?merge_request%5Bsource_branch%5D=dev",
+		"remote: View merge request for main:",
+		"remote:   https://gitlab.example.com/g/p/-/merge_requests/3",
+	}
+	for _, l := range noise {
+		if !isRemoteNoise(l) {
+			t.Errorf("should filter %q", l)
+		}
+	}
+	keep := []string{
+		"remote: GitLab: You are not allowed to force push code to a protected branch on this project.",
+		"remote: Enumerating objects: 13, done.",
+		"To https://gitlab.example.com/g/p.git",
+	}
+	for _, l := range keep {
+		if isRemoteNoise(l) {
+			t.Errorf("must keep %q", l)
+		}
+	}
+}

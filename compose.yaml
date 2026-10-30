@@ -1,0 +1,44 @@
+# GitSync 单机部署。用法：
+#   cp .env.example .env      # 按需修改
+#   docker compose up -d --build
+#   docker compose logs --no-log-prefix gitsync   # 首次启动时管理员密码打印在这里（只打印一次）
+name: gitsync
+
+services:
+  gitsync:
+    image: gitsync:${GITSYNC_VERSION:-latest}
+    build:
+      context: .
+      args:
+        VERSION: ${GITSYNC_VERSION:-dev}
+    restart: unless-stopped
+    ports:
+      - "${GITSYNC_BIND:-0.0.0.0}:${GITSYNC_PORT:-8686}:8686"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      GITSYNC_TRUST_PROXY: ${GITSYNC_TRUST_PROXY:-}
+      GITSYNC_GITHUB_URL: ${GITSYNC_GITHUB_URL:-https://github.com}
+      GITSYNC_GITHUB_API: ${GITSYNC_GITHUB_API:-https://api.github.com}
+      # 管理员初始密码，只在首次启动（数据卷里还没有账号）时生效；留空则随机生成并打印到日志
+      GITSYNC_ADMIN_PASSWORD: ${GITSYNC_ADMIN_PASSWORD:-}
+      # git 和后端访问 GitHub / GitLab 时都会使用这些代理设置
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      HTTP_PROXY: ${HTTP_PROXY:-}
+      NO_PROXY: ${NO_PROXY:-}
+    volumes:
+      # 数据库、加密密钥（secret.key）和仓库缓存都在这里，备份时整个卷一起备份
+      - gitsync-data:/data
+    stop_grace_period: 30s
+    # 不想让密码出现在 docker inspect 里，可以改用 Docker secrets：
+    # 取消下面几行注释，把密码写进 ./admin_password.txt，并删掉上面的 GITSYNC_ADMIN_PASSWORD
+    #   environment:
+    #     GITSYNC_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+    #   secrets:
+    #     - admin_password
+
+volumes:
+  gitsync-data:
+
+# secrets:
+#   admin_password:
+#     file: ./admin_password.txt
