@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"gitsync/internal/auth"
-	"gitsync/internal/db"
-	"gitsync/internal/engine"
-	"gitsync/internal/events"
-	"gitsync/internal/secret"
-	"gitsync/internal/store"
+	"github.com/nyaasuki/GitSync/internal/auth"
+	"github.com/nyaasuki/GitSync/internal/db"
+	"github.com/nyaasuki/GitSync/internal/engine"
+	"github.com/nyaasuki/GitSync/internal/events"
+	"github.com/nyaasuki/GitSync/internal/secret"
+	"github.com/nyaasuki/GitSync/internal/store"
 )
 
 func TestMain(m *testing.M) {

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"gitsync/internal/gitlab"
-	"gitsync/internal/schedule"
-	"gitsync/internal/store"
+	"github.com/nyaasuki/GitSync/internal/gitlab"
+	"github.com/nyaasuki/GitSync/internal/schedule"
+	"github.com/nyaasuki/GitSync/internal/store"
 )
 
 // tokenView：令牌只写不读，返回给前端的只有「是否已配置」和末尾 4 位

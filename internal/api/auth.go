@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"gitsync/internal/auth"
-	"gitsync/internal/store"
+	"github.com/nyaasuki/GitSync/internal/auth"
+	"github.com/nyaasuki/GitSync/internal/store"
 )
 
 const day = 24 * time.Hour

@@ -14,13 +14,13 @@ import (
 	"sync"
 	"time"
 
-	"gitsync/internal/events"
-	"gitsync/internal/github"
-	"gitsync/internal/gitlab"
-	"gitsync/internal/releases"
-	"gitsync/internal/schedule"
-	"gitsync/internal/store"
-	"gitsync/internal/syncer"
+	"github.com/nyaasuki/GitSync/internal/events"
+	"github.com/nyaasuki/GitSync/internal/github"
+	"github.com/nyaasuki/GitSync/internal/gitlab"
+	"github.com/nyaasuki/GitSync/internal/releases"
+	"github.com/nyaasuki/GitSync/internal/schedule"
+	"github.com/nyaasuki/GitSync/internal/store"
+	"github.com/nyaasuki/GitSync/internal/syncer"
 )
 
 type Config struct {

@@ -18,9 +18,9 @@ import (
 	"strings"
 	"time"
 
-	"gitsync/internal/github"
-	"gitsync/internal/gitlab"
-	"gitsync/internal/store"
+	"github.com/nyaasuki/GitSync/internal/github"
+	"github.com/nyaasuki/GitSync/internal/gitlab"
+	"github.com/nyaasuki/GitSync/internal/store"
 )
 
 type Source interface {

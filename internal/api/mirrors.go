@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"gitsync/internal/events"
-	"gitsync/internal/schedule"
-	"gitsync/internal/store"
+	"github.com/nyaasuki/GitSync/internal/events"
+	"github.com/nyaasuki/GitSync/internal/schedule"
+	"github.com/nyaasuki/GitSync/internal/store"
 )
 
 var (

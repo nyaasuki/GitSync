@@ -9,3 +9,5 @@ docs
 *.exe
 *.log
 admin_password.txt
+.github
+assets

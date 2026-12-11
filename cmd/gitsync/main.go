@@ -21,14 +21,14 @@ import (
 	"syscall"
 	"time"
 
-	"gitsync"
-	"gitsync/internal/api"
-	"gitsync/internal/auth"
-	"gitsync/internal/db"
-	"gitsync/internal/engine"
-	"gitsync/internal/events"
-	"gitsync/internal/secret"
-	"gitsync/internal/store"
+	gitsync "github.com/nyaasuki/GitSync"
+	"github.com/nyaasuki/GitSync/internal/api"
+	"github.com/nyaasuki/GitSync/internal/auth"
+	"github.com/nyaasuki/GitSync/internal/db"
+	"github.com/nyaasuki/GitSync/internal/engine"
+	"github.com/nyaasuki/GitSync/internal/events"
+	"github.com/nyaasuki/GitSync/internal/secret"
+	"github.com/nyaasuki/GitSync/internal/store"
 )
 
 var version = "v0.1.0-dev" // 发布时用 -ldflags "-X main.version=..." 覆盖

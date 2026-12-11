@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"gitsync/internal/auth"
-	"gitsync/internal/engine"
-	"gitsync/internal/events"
-	"gitsync/internal/store"
+	"github.com/nyaasuki/GitSync/internal/auth"
+	"github.com/nyaasuki/GitSync/internal/engine"
+	"github.com/nyaasuki/GitSync/internal/events"
+	"github.com/nyaasuki/GitSync/internal/store"
 )
 
 const cookieName = "gitsync_session"

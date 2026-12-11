@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"gitsync/internal/secret"
+	"github.com/nyaasuki/GitSync/internal/secret"
 )
 
 var ErrNotFound = errors.New("not found")

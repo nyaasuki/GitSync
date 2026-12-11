@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"gitsync/internal/db"
-	"gitsync/internal/secret"
+	"github.com/nyaasuki/GitSync/internal/db"
+	"github.com/nyaasuki/GitSync/internal/secret"
 )
 
 func newStore(t *testing.T) *Store {

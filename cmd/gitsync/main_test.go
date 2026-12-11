@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"gitsync/internal/auth"
+	"github.com/nyaasuki/GitSync/internal/auth"
 )
 
 func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }

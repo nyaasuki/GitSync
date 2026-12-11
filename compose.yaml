@@ -1,12 +1,16 @@
 # GitSync 单机部署。用法：
 #   cp .env.example .env      # 按需修改
-#   docker compose up -d --build
+#   docker compose up -d      # 拉取 GitHub 上构建好的镜像
 #   docker compose logs --no-log-prefix gitsync   # 首次启动时管理员密码打印在这里（只打印一次）
+#
+# 想从源码自己构建：docker compose up -d --build（会用下面 build 段，构建结果覆盖同名镜像）
 name: gitsync
 
 services:
   gitsync:
-    image: gitsync:${GITSYNC_VERSION:-latest}
+    image: ghcr.io/nyaasuki/gitsync:${GITSYNC_VERSION:-latest}
+    # 有 build 段时 compose 默认会自己构建，这里明确改为优先拉取；加 --build 才从源码构建
+    pull_policy: missing
     build:
       context: .
       args:

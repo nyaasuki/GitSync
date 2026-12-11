@@ -1,4 +1,4 @@
-module gitsync
+module github.com/nyaasuki/GitSync
 
 go 1.26.0
 

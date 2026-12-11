@@ -1,7 +1,10 @@
 # syntax=docker/dockerfile:1
 
-# ---------- 1. 构建前端 ----------
-FROM node:24-slim AS web
+# 前端和 Go 都在构建机本身的架构上编译（$BUILDPLATFORM），Go 交叉编译到目标架构，
+# 构建 arm64 镜像时不用走 QEMU 模拟，速度和 amd64 差不多。
+
+# ---------- 1. 构建前端（产物与架构无关） ----------
+FROM --platform=$BUILDPLATFORM node:24-slim AS web
 WORKDIR /src
 RUN npm install -g pnpm@11.9.0
 COPY package.json pnpm-lock.yaml ./
@@ -13,7 +16,8 @@ COPY src src
 RUN pnpm build
 
 # ---------- 2. 编译后端（前端打进二进制） ----------
-FROM golang:1.26-alpine AS server
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS server
+ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
@@ -24,12 +28,15 @@ COPY --from=web /src/dist dist
 ARG VERSION=dev
 # modernc.org/sqlite 是纯 Go 实现，可以关掉 CGO 得到静态二进制
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -tags embedui -trimpath \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -tags embedui -trimpath \
       -ldflags "-s -w -X main.version=${VERSION}" \
       -o /out/gitsync ./cmd/gitsync
 
 # ---------- 3. 运行镜像 ----------
 FROM alpine:3.22
+LABEL org.opencontainers.image.source="https://github.com/nyaasuki/GitSync" \
+      org.opencontainers.image.description="把 GitHub 仓库定时镜像到自建 GitLab" \
+      org.opencontainers.image.licenses="MIT"
 # git / git-lfs 是同步引擎的依赖；tzdata 让 daily@03:00 这类计划按 TZ 指定的时区执行
 RUN apk add --no-cache git git-lfs ca-certificates tzdata \
  && adduser -D -u 10001 -h /home/gitsync gitsync \
