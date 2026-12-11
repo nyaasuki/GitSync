@@ -2,6 +2,8 @@ package syncer
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
@@ -284,5 +286,57 @@ func TestLFSLockHintsAndConfig(t *testing.T) {
 		if !strings.Contains(env, want) {
 			t.Errorf("env missing %q:\n%s", want, env)
 		}
+	}
+}
+
+// 真实走一遍 LFS：源仓库有一个 LFS 文件，同步后目标仓库要有这个对象
+func TestMirrorLFSByObjectID(t *testing.T) {
+	if err := exec.Command("git", "lfs", "version").Run(); err != nil {
+		t.Skip("git-lfs not installed")
+	}
+	root := t.TempDir()
+	work, src := filepath.Join(root, "work"), filepath.Join(root, "src.git")
+	os.MkdirAll(work, 0o755)
+	git(t, work, "init", "-q", "-b", "main")
+	git(t, work, "lfs", "install", "--local")
+	git(t, work, "lfs", "track", "*.bin")
+	content := []byte("pretend this is a large binary\n")
+	os.WriteFile(filepath.Join(work, "big.bin"), content, 0o644)
+	git(t, work, "add", ".")
+	git(t, work, "commit", "-qm", "lfs")
+	git(t, root, "init", "-q", "--bare", src)
+	git(t, work, "remote", "add", "origin", src)
+	git(t, work, "push", "-q", "origin", "main")
+
+	dst := newTarget(t)
+	cache := filepath.Join(t.TempDir(), "cache.git")
+	res, err := Run(context.Background(), Job{SourceURL: src, TargetURL: dst, SyncTags: true, SyncLFS: true, CacheDir: cache}, nil)
+	if err != nil {
+		t.Fatalf("sync: %v\n%s", err, strings.Join(res.Log, "\n"))
+	}
+	sum := sha256.Sum256(content)
+	oid := hex.EncodeToString(sum[:])
+	if _, err := os.Stat(filepath.Join(dst, "lfs", "objects", oid[:2], oid[2:4], oid)); err != nil {
+		t.Errorf("LFS object missing on target: %v\n%s", err, strings.Join(res.Log, "\n"))
+	}
+	log := strings.Join(res.Log, "\n")
+	if !strings.Contains(log, "推送 1 个 LFS 对象") || strings.Contains(log, "push --all") {
+		t.Errorf("log:\n%s", log)
+	}
+}
+
+// 开了 LFS 但仓库里没有 LFS 文件：直接跳过推送，不去遍历所有引用
+func TestMirrorLFSNothingToPush(t *testing.T) {
+	if err := exec.Command("git", "lfs", "version").Run(); err != nil {
+		t.Skip("git-lfs not installed")
+	}
+	src, _ := newSource(t)
+	dst := newTarget(t)
+	res, err := Run(context.Background(), Job{SourceURL: src, TargetURL: dst, SyncTags: true, SyncLFS: true, CacheDir: filepath.Join(t.TempDir(), "cache.git")}, nil)
+	if err != nil {
+		t.Fatalf("sync: %v\n%s", err, strings.Join(res.Log, "\n"))
+	}
+	if log := strings.Join(res.Log, "\n"); !strings.Contains(log, "没有 LFS 对象，跳过推送") || strings.Contains(log, "lfs push") {
+		t.Errorf("log:\n%s", log)
 	}
 }

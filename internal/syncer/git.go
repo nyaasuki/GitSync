@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -134,10 +136,20 @@ func (r *runner) run(ctx context.Context) error {
 			return fmt.Errorf("拉取 LFS 对象失败: %w", err)
 		}
 		r.report(StageLFS, 95)
-		// 锁校验已在 env 里关闭：否则 --all 会对每个分支、标签各调一次 GitLab 的锁接口，
-		// 引用多时又慢又容易因个别请求出错而整体失败；镜像是强推，本来就不需要 LFS 锁
-		if _, err := r.git(ctx, []string{"lfs", "push", "--all", "gitlab"}, nil); err != nil {
-			return fmt.Errorf("推送 LFS 对象失败: %w", err)
+		// 不用 lfs push --all：它会对每个分支、标签各遍历一遍完整历史找 LFS 指针，
+		// 分支标签多的仓库要跑几个小时（即使仓库里根本没有 LFS 文件）。
+		// 上一步已把所有 LFS 对象拉到本地，这里直接按对象 ID 推送，GitLab 上已有的会自动跳过。
+		oids, err := localLFSObjects(r.job.CacheDir)
+		if err != nil {
+			return fmt.Errorf("读取本地 LFS 对象失败: %w", err)
+		}
+		if len(oids) == 0 {
+			r.appendLog("没有 LFS 对象，跳过推送")
+		} else {
+			r.appendLog(fmt.Sprintf("推送 %d 个 LFS 对象（GitLab 上已有的会自动跳过）", len(oids)))
+			if _, err := r.gitIn(ctx, []string{"lfs", "push", "--object-id", "--stdin", "gitlab"}, strings.Join(oids, "\n")+"\n", nil); err != nil {
+				return fmt.Errorf("推送 LFS 对象失败: %w", err)
+			}
 		}
 	}
 
@@ -168,8 +180,16 @@ var progressRe = regexp.MustCompile(`^(?:remote: )?([A-Za-z ]+):\s+(\d+)%`)
 
 // git 在缓存仓库里执行命令；stderr 里的进度行回调给 onPhase，其余输出记入日志。返回 stdout。
 func (r *runner) git(ctx context.Context, args []string, onPhase func(phase string, pct float64)) (string, error) {
+	return r.gitIn(ctx, args, "", onPhase)
+}
+
+// gitIn 同 git，stdin 非空时作为命令的标准输入
+func (r *runner) gitIn(ctx context.Context, args []string, stdin string, onPhase func(phase string, pct float64)) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = r.job.CacheDir
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	cmd.Env = append(os.Environ(), r.env()...)
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
@@ -288,6 +308,28 @@ func (r *runner) logLines() []string {
 	}
 	return append(out, r.tail...)
 }
+
+// localLFSObjects 列出缓存仓库里已有的 LFS 对象（lfs/objects/ab/cd/abcd…），目录不存在时返回空
+func localLFSObjects(repo string) ([]string, error) {
+	var oids []string
+	root := filepath.Join(repo, "lfs", "objects")
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return filepath.SkipAll
+			}
+			return err
+		}
+		if name := d.Name(); !d.IsDir() && lfsOID.MatchString(name) && filepath.Base(filepath.Dir(p)) == name[2:4] {
+			oids = append(oids, name)
+		}
+		return nil
+	})
+	sort.Strings(oids)
+	return oids, err
+}
+
+var lfsOID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // isLFSLockHint：git-lfs 在锁校验没配置时会对每个引用打印一段「考虑开启/关闭锁校验」的提示，
 // 既不是错误也没用，而且会顶掉真正的报错行
