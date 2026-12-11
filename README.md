@@ -36,3 +36,7 @@ go build -tags embedui -o gitsync ./cmd/gitsync   # 前端打进单个二进制
 ```
 
 需要 Go 1.26+、git，开启 LFS 同步时还需要 git-lfs。后端设计、接口与已知限制见 [docs/backend.md](docs/backend.md)。
+
+## 许可证
+
+[MIT](LICENSE)
