@@ -84,8 +84,10 @@ GitLab 用 `oauth2:<token>`，GitHub 用 `x-access-token:<token>`；同时清空
    改写为指向 GitHub 的完整链接（代码块和行内代码不动），末尾注明来源；发布时间沿用 GitHub 的 `published_at`；
    附件作为 `package` 类型的链接挂上，**文件仍从 GitHub 下载**。
 3. 内容哈希记在 `release_syncs` 表：没变化不调用 GitLab；有变化则删掉重建；GitHub 上已删除的，GitLab 上也删除。
-4. **只动 GitSync 自己建的 Release**：GitLab 上已有同名 Release（手动建的）会跳过并写入运行日志。
-5. GitLab 的 Release 必须挂在已存在的标签上，所以开启 Releases 必须同时同步 Tags（接口会校验，前端自动联动）。
+   每条记录带上创建时的 GitLab 地址 + 项目路径（`destination`）。改了地址后，旧记录先到新地址确认：Release 在、且说明里有 GitSync 的来源标记才认领（例如从旧实例迁移过来的），否则丢弃记录、按新建处理；旧地址上的 Release 不会被改动。
+4. GitLab 删除不存在的 Release 时返回 403 而不是 404。遇到 403 会再查一次，确认不存在就视为删除成功，存在时才按权限不足报错。
+5. **只动 GitSync 自己建的 Release**：GitLab 上已有同名 Release（手动建的）会跳过并写入运行日志。
+6. GitLab 的 Release 必须挂在已存在的标签上，所以开启 Releases 必须同时同步 Tags（接口会校验，前端自动联动）。
    创建时不传 `ref`，标签不存在时 GitLab 直接报错，而不是自己建一个标签。
 
 单个 Release 失败不影响其他 Release，最后整次运行标记为失败并给出第一个错误。未配置 GitHub 令牌时每小时只有 60 次 API 额度。

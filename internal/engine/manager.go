@@ -308,6 +308,8 @@ func (m *Manager) syncReleases(ctx context.Context, mr *store.Mirror, gitlabBase
 		Source:    mr.Source,
 		Target:    mr.Target,
 		GitHubWeb: m.cfg.GitHubURL,
+		// GitLab 路径不区分大小写，统一小写避免只改了大小写就被当成换了地址
+		Destination: strings.ToLower(gitlabBase + "/" + mr.Target),
 	}, githubSource{m.cfg.GitHubAPI, ghToken}, gitlab.New(gitlabBase, glToken), m.store)
 	for _, tag := range r.Skipped {
 		res.Log = append(res.Log, "跳过 "+tag+"：GitLab 上已有同名 Release（不是 GitSync 创建的）")

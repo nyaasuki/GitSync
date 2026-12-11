@@ -3,6 +3,7 @@ package gitlab
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -102,5 +103,50 @@ func TestReleaseCalls(t *testing.T) {
 	}
 	if _, hasRef := got["ref"]; hasRef {
 		t.Error("must not send ref: GitLab would create a tag instead of failing")
+	}
+}
+
+// GitLab 删除不存在的 Release 返回 403：确认确实不存在后视为成功，存在时仍报 403
+func TestDeleteReleaseForbiddenRecheck(t *testing.T) {
+	cases := []struct {
+		name    string
+		get     int // GET 单个 Release 的状态码
+		getBody string
+		list    string // 列表接口返回（GET 单个为 403 时才会用到）
+		wantErr bool
+	}{
+		{name: "missing via 404", get: 404, getBody: `{"message":"404 Not Found"}`},
+		{name: "missing via list", get: 403, list: `[{"tag_name":"v2"}]`},
+		{name: "exists", get: 200, getBody: `{"tag_name":"mst-v1.0.0"}`, wantErr: true},
+		{name: "exists via list", get: 403, list: `[{"tag_name":"mst-v1.0.0"}]`, wantErr: true},
+		{name: "project gone", get: 404, getBody: `{"message":"404 Project Not Found"}`, wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == "DELETE":
+					w.WriteHeader(403)
+					w.Write([]byte(`{"message":"403 Forbidden"}`))
+				case r.Method == "GET" && strings.HasSuffix(r.URL.EscapedPath(), "/releases/mst-v1.0.0"):
+					w.WriteHeader(tc.get)
+					w.Write([]byte(tc.getBody))
+				case r.Method == "GET" && strings.HasSuffix(r.URL.EscapedPath(), "/releases"):
+					w.Write([]byte(tc.list))
+				default:
+					t.Errorf("unexpected %s %s", r.Method, r.URL)
+				}
+			}))
+			defer srv.Close()
+			err := New(srv.URL, "tok").DeleteRelease(context.Background(), "mirrors/r", "mst-v1.0.0")
+			if tc.wantErr {
+				var ae *APIError
+				if !errors.As(err, &ae) || ae.Status != 403 {
+					t.Errorf("want original 403, got %v", err)
+				}
+			} else if err != nil {
+				t.Errorf("missing release should be treated as deleted: %v", err)
+			}
+		})
 	}
 }

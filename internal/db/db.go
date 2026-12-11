@@ -34,5 +34,28 @@ func Open(path string) (*sql.DB, error) {
 		d.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
+	if err := migrate(d); err != nil {
+		d.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
 	return d, nil
+}
+
+// migrate 给旧数据库补上后来新增的列（CREATE TABLE IF NOT EXISTS 不会改已有的表）
+func migrate(d *sql.DB) error {
+	cols := []struct{ table, column, def string }{
+		{"release_syncs", "destination", "TEXT NOT NULL DEFAULT ''"},
+	}
+	for _, c := range cols {
+		var n int
+		if err := d.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, c.table, c.column).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			if _, err := d.Exec("ALTER TABLE " + c.table + " ADD COLUMN " + c.column + " " + c.def); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

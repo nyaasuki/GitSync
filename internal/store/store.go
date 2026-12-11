@@ -422,29 +422,37 @@ func (s *Store) SetToken(ctx context.Context, key, token string) error {
 
 // ---------- Releases 同步状态 ----------
 
-// ReleaseState 返回该镜像由 GitSync 创建过的 Release：tag → fingerprint
-func (s *Store) ReleaseState(ctx context.Context, mirrorID string) (map[string]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT tag, fingerprint FROM release_syncs WHERE mirror_id = ?`, mirrorID)
+// ReleaseRecord 是 GitSync 创建过的一个 Release
+type ReleaseRecord struct {
+	Fingerprint string
+	// Destination 是创建时的 GitLab 地址 + 项目路径，为空表示旧版本留下的记录
+	Destination string
+}
+
+// ReleaseState 返回该镜像由 GitSync 创建过的 Release：tag → 记录
+func (s *Store) ReleaseState(ctx context.Context, mirrorID string) (map[string]ReleaseRecord, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT tag, fingerprint, destination FROM release_syncs WHERE mirror_id = ?`, mirrorID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]string{}
+	out := map[string]ReleaseRecord{}
 	for rows.Next() {
-		var tag, fp string
-		if err := rows.Scan(&tag, &fp); err != nil {
+		var tag string
+		var r ReleaseRecord
+		if err := rows.Scan(&tag, &r.Fingerprint, &r.Destination); err != nil {
 			return nil, err
 		}
-		out[tag] = fp
+		out[tag] = r
 	}
 	return out, rows.Err()
 }
 
-func (s *Store) SaveReleaseState(ctx context.Context, mirrorID, tag, fingerprint string) error {
+func (s *Store) SaveReleaseState(ctx context.Context, mirrorID, tag string, r ReleaseRecord) error {
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO release_syncs (mirror_id, tag, fingerprint, synced_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT(mirror_id, tag) DO UPDATE SET fingerprint = excluded.fingerprint, synced_at = excluded.synced_at`,
-		mirrorID, tag, fingerprint, NowMs())
+		INSERT INTO release_syncs (mirror_id, tag, fingerprint, destination, synced_at) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(mirror_id, tag) DO UPDATE SET fingerprint = excluded.fingerprint, destination = excluded.destination, synced_at = excluded.synced_at`,
+		mirrorID, tag, r.Fingerprint, r.Destination, NowMs())
 	return err
 }
 

@@ -61,10 +61,12 @@ CREATE TABLE IF NOT EXISTS settings (
 
 -- GitSync 在 GitLab 上创建过的 Release：只更新/删除自己建的，不碰用户在 GitLab 上手动建的
 -- fingerprint 是同步内容的哈希，没变化就不调用 GitLab
+-- destination 是创建时的 GitLab 地址 + 项目路径；改了地址后旧记录不再算数（旧版本升级上来的记录为空）
 CREATE TABLE IF NOT EXISTS release_syncs (
   mirror_id   TEXT    NOT NULL REFERENCES mirrors(id) ON DELETE CASCADE,
   tag         TEXT    NOT NULL,
   fingerprint TEXT    NOT NULL,
   synced_at   INTEGER NOT NULL,
+  destination TEXT    NOT NULL DEFAULT '',
   PRIMARY KEY (mirror_id, tag)
 );

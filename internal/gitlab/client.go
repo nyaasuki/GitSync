@@ -175,11 +175,66 @@ func (c *Client) CreateRelease(ctx context.Context, project string, in ReleaseIn
 	return c.do(ctx, http.MethodPost, "/projects/"+url.PathEscape(project)+"/releases", in, nil)
 }
 
-// DeleteRelease 只删除 Release，不删除标签；不存在时视为成功
+func isForbidden(err error) bool {
+	var ae *APIError
+	return errors.As(err, &ae) && ae.Status == http.StatusForbidden
+}
+
+// DeleteRelease 只删除 Release，不删除标签；不存在时视为成功。
+//
+// GitLab 删除接口先按 Release 对象鉴权，Release 不存在时返回的是 403 而不是 404，
+// 直接上报会被误认为「令牌权限不足」。所以遇到 403 时再确认一次：确实不存在才算成功，
+// 存在或无法确认时仍返回原来的 403。
 func (c *Client) DeleteRelease(ctx context.Context, project, tag string) error {
 	err := c.do(ctx, http.MethodDelete, "/projects/"+url.PathEscape(project)+"/releases/"+url.PathEscape(tag), nil, nil)
 	if IsNotFound(err) {
 		return nil
 	}
+	if isForbidden(err) {
+		if rel, checkErr := c.FindRelease(ctx, project, tag); checkErr == nil && rel == nil {
+			return nil
+		}
+	}
 	return err
+}
+
+type Release struct {
+	TagName     string `json:"tag_name"`
+	Description string `json:"description"`
+}
+
+// FindRelease 查询项目里该标签的 Release，不存在时返回 nil, nil。项目本身不存在时返回错误。
+func (c *Client) FindRelease(ctx context.Context, project, tag string) (*Release, error) {
+	base := "/projects/" + url.PathEscape(project) + "/releases"
+	var rel Release
+	err := c.do(ctx, http.MethodGet, base+"/"+url.PathEscape(tag), nil, &rel)
+	switch {
+	case err == nil:
+		return &rel, nil
+	case IsNotFound(err):
+		var ae *APIError
+		errors.As(err, &ae)
+		if strings.Contains(strings.ToLower(ae.Message), "project") {
+			return nil, err // 404 Project Not Found
+		}
+		return nil, nil
+	case !isForbidden(err):
+		return nil, err
+	}
+	// 部分 GitLab 版本查询单个不存在的 Release 也返回 403，改为翻列表确认
+	for page := 1; page <= 50; page++ {
+		var list []Release
+		if err := c.do(ctx, http.MethodGet, fmt.Sprintf("%s?per_page=100&page=%d", base, page), nil, &list); err != nil {
+			return nil, err
+		}
+		for i := range list {
+			if list[i].TagName == tag {
+				return &list[i], nil
+			}
+		}
+		if len(list) < 100 {
+			return nil, nil
+		}
+	}
+	return nil, errors.New("Release 数量过多，无法确认是否存在")
 }

@@ -4,6 +4,8 @@
 //   - 草稿不同步；GitLab 上必须已有同名标签（所以开启 Releases 时必须同步 Tags）。
 //   - 只更新/删除 GitSync 自己创建过的 Release；GitLab 上已存在的同名 Release（用户手动建的）跳过不动。
 //   - 内容没变化（fingerprint 相同）时不调用 GitLab。
+//   - 同步记录绑定 GitLab 地址 + 项目路径：改了地址后，旧记录要先在新地址上确认 Release 还在才认，
+//     否则会把新地址上根本没有的 Release 当成「未变化」而永远不创建。
 package releases
 
 import (
@@ -18,6 +20,7 @@ import (
 
 	"gitsync/internal/github"
 	"gitsync/internal/gitlab"
+	"gitsync/internal/store"
 )
 
 type Source interface {
@@ -27,11 +30,12 @@ type Source interface {
 type Target interface {
 	CreateRelease(ctx context.Context, project string, in gitlab.ReleaseInput) error
 	DeleteRelease(ctx context.Context, project, tag string) error
+	FindRelease(ctx context.Context, project, tag string) (*gitlab.Release, error)
 }
 
 type State interface {
-	ReleaseState(ctx context.Context, mirrorID string) (map[string]string, error)
-	SaveReleaseState(ctx context.Context, mirrorID, tag, fingerprint string) error
+	ReleaseState(ctx context.Context, mirrorID string) (map[string]store.ReleaseRecord, error)
+	SaveReleaseState(ctx context.Context, mirrorID, tag string, r store.ReleaseRecord) error
 	DeleteReleaseState(ctx context.Context, mirrorID, tag string) error
 }
 
@@ -39,6 +43,8 @@ type Job struct {
 	MirrorID string
 	Source   string // GitHub owner/repo
 	Target   string // GitLab group/.../repo
+	// Destination 标识 GitLab 实例 + 项目（如 https://gitlab.example.com/group/repo），改地址后据此识别旧记录
+	Destination string
 	// GitHubWeb 用于把说明里的 #123、@user 改写成指向 GitHub 的完整链接，默认 https://github.com
 	GitHubWeb string
 }
@@ -64,7 +70,11 @@ func Sync(ctx context.Context, job Job, src Source, dst Target, st State) (Resul
 	if err != nil {
 		return res, err
 	}
-	state, err := st.ReleaseState(ctx, job.MirrorID)
+	records, err := st.ReleaseState(ctx, job.MirrorID)
+	if err != nil {
+		return res, err
+	}
+	state, unresolved, err := reconcile(ctx, job, dst, st, records, &res)
 	if err != nil {
 		return res, err
 	}
@@ -75,6 +85,9 @@ func Sync(ctx context.Context, job Job, src Source, dst Target, st State) (Resul
 			continue
 		}
 		seen[rel.TagName] = true
+		if unresolved[rel.TagName] {
+			continue
+		}
 		in := Convert(rel, job.Source, job.GitHubWeb)
 		fp := fingerprint(in)
 		old, ours := state[rel.TagName]
@@ -98,7 +111,7 @@ func Sync(ctx context.Context, job Job, src Source, dst Target, st State) (Resul
 			res.Failed = append(res.Failed, fmt.Sprintf("%s：%v", rel.TagName, err))
 			continue
 		}
-		if err := st.SaveReleaseState(ctx, job.MirrorID, rel.TagName, fp); err != nil {
+		if err := st.SaveReleaseState(ctx, job.MirrorID, rel.TagName, store.ReleaseRecord{Fingerprint: fp, Destination: job.Destination}); err != nil {
 			return res, err
 		}
 		if ours {
@@ -129,6 +142,44 @@ func Sync(ctx context.Context, job Job, src Source, dst Target, st State) (Resul
 	return res, nil
 }
 
+// footerMarker 是 Convert 写进说明末尾的来源标记，用来认出 GitSync 建的 Release
+const footerMarker = "由 GitSync 从 [GitHub]("
+
+// reconcile 返回在当前地址上属于 GitSync 的 Release（tag → fingerprint），以及这次没能确认、应跳过的标签。
+// 记录的地址与当前不同（改过 GitLab 地址或项目路径，或旧版本留下的空地址）时，到当前地址确认：
+//   - Release 在且带 GitSync 的来源标记（例如从旧实例迁移过来的）→ 认领并改写记录的地址；
+//   - 不在，或在但不是 GitSync 建的 → 删除记录：前者之后按新建处理，后者创建时会因同名而跳过。
+//
+// 旧地址上的 Release 一律不碰。
+func reconcile(ctx context.Context, job Job, dst Target, st State, records map[string]store.ReleaseRecord, res *Result) (state map[string]string, unresolved map[string]bool, err error) {
+	state, unresolved = map[string]string{}, map[string]bool{}
+	for tag, r := range records {
+		if r.Destination == job.Destination {
+			state[tag] = r.Fingerprint
+			continue
+		}
+		found, err := dst.FindRelease(ctx, job.Target, tag)
+		if err != nil {
+			// 确认不了就先不管这个标签，记录保留到下次再确认
+			res.Failed = append(res.Failed, fmt.Sprintf("%s：无法确认 GitLab 上是否已有该 Release：%v", tag, err))
+			unresolved[tag] = true
+			continue
+		}
+		if found == nil || !strings.Contains(found.Description, footerMarker) {
+			if err := st.DeleteReleaseState(ctx, job.MirrorID, tag); err != nil {
+				return nil, nil, err
+			}
+			continue
+		}
+		r.Destination = job.Destination
+		if err := st.SaveReleaseState(ctx, job.MirrorID, tag, r); err != nil {
+			return nil, nil, err
+		}
+		state[tag] = r.Fingerprint
+	}
+	return state, unresolved, nil
+}
+
 // Convert 把 GitHub Release 转成 GitLab Release 的创建参数
 func Convert(rel github.Release, repo, githubWeb string) gitlab.ReleaseInput {
 	name := rel.Name
@@ -140,7 +191,7 @@ func Convert(rel github.Release, repo, githubWeb string) gitlab.ReleaseInput {
 		name += "（预发布）"
 	}
 	desc := RewriteRefs(rel.Body, repo, githubWeb)
-	footer := fmt.Sprintf("由 GitSync 从 [GitHub](%s) 同步。", rel.HTMLURL)
+	footer := fmt.Sprintf("%s%s) 同步。", footerMarker, rel.HTMLURL)
 	if len(rel.Assets) > 0 {
 		footer += "附件仍托管在 GitHub。"
 	}

@@ -118,3 +118,28 @@ func TestHourlyStats(t *testing.T) {
 		t.Errorf("total = %d, want 3", total)
 	}
 }
+
+func TestReleaseState(t *testing.T) {
+	s, ctx := newStore(t), context.Background()
+	m := &Mirror{Source: "a/b", Target: "mirrors/b", Schedule: "6h", Enabled: true, SyncTags: true}
+	if err := s.CreateMirror(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveReleaseState(ctx, m.ID, "v1", ReleaseRecord{Fingerprint: "fp1", Destination: "https://old/mirrors/b"}); err != nil {
+		t.Fatal(err)
+	}
+	// 同一标签再次保存：指纹和地址都要更新
+	if err := s.SaveReleaseState(ctx, m.ID, "v1", ReleaseRecord{Fingerprint: "fp2", Destination: "https://new/mirrors/b"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ReleaseState(ctx, m.ID)
+	if err != nil || len(got) != 1 || got["v1"] != (ReleaseRecord{Fingerprint: "fp2", Destination: "https://new/mirrors/b"}) {
+		t.Fatalf("state = %+v, %v", got, err)
+	}
+	if err := s.DeleteReleaseState(ctx, m.ID, "v1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.ReleaseState(ctx, m.ID); len(got) != 0 {
+		t.Errorf("after delete: %+v", got)
+	}
+}

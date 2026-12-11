@@ -206,3 +206,31 @@ func TestRemoteNoiseFilter(t *testing.T) {
 		}
 	}
 }
+
+// 改了 GitLab 地址后，复用同一个缓存仓库也必须推到新地址，旧地址不再收到任何更新
+func TestTargetChangeReusesCache(t *testing.T) {
+	src, work := newSource(t)
+	oldDst, newDst := newTarget(t), newTarget(t)
+	cache := filepath.Join(t.TempDir(), "cache.git")
+	if _, err := Run(context.Background(), Job{SourceURL: src, TargetURL: oldDst, SyncTags: true, CacheDir: cache}, nil); err != nil {
+		t.Fatal(err)
+	}
+	before := refs(t, oldDst)
+
+	os.WriteFile(filepath.Join(work, "a.txt"), []byte("two"), 0o644)
+	git(t, work, "commit", "-qam", "second")
+	git(t, work, "push", "-q", "origin", "main")
+	if res, err := Run(context.Background(), Job{SourceURL: src, TargetURL: newDst, SyncTags: true, CacheDir: cache}, nil); err != nil {
+		t.Fatalf("sync to new target: %v\n%s", err, strings.Join(res.Log, "\n"))
+	}
+	want := filterRefs(refs(t, src), "refs/heads/", "refs/tags/")
+	if got := refs(t, newDst); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("new target refs\n got: %v\nwant: %v", got, want)
+	}
+	if after := refs(t, oldDst); strings.Join(after, "\n") != strings.Join(before, "\n") {
+		t.Errorf("old target was updated: %v", after)
+	}
+	if got := git(t, cache, "config", "--get-all", "remote.gitlab.url"); got != newDst {
+		t.Errorf("remote.gitlab.url = %q", got)
+	}
+}

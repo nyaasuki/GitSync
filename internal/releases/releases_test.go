@@ -2,13 +2,14 @@ package releases
 
 import (
 	"context"
-
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"gitsync/internal/github"
 	"gitsync/internal/gitlab"
+	"gitsync/internal/store"
 )
 
 type fakeSource struct{ rels []github.Release }
@@ -17,11 +18,12 @@ func (f *fakeSource) ListReleases(context.Context, string) ([]github.Release, er
 	return f.rels, nil
 }
 
-// fakeGitLab 模拟 GitLab：existing 是用户手动建的 Release，failTag 的创建会失败
+// fakeGitLab 模拟 GitLab：existing 是用户手动建的 Release，failTag 的创建会失败，findErr 让查询出错
 type fakeGitLab struct {
 	releases map[string]gitlab.ReleaseInput
 	existing map[string]bool
 	failTag  string
+	findErr  error
 	calls    []string
 }
 
@@ -46,17 +48,31 @@ func (f *fakeGitLab) DeleteRelease(_ context.Context, _, tag string) error {
 	return nil
 }
 
-type memState map[string]string
+func (f *fakeGitLab) FindRelease(_ context.Context, _, tag string) (*gitlab.Release, error) {
+	f.calls = append(f.calls, "find "+tag)
+	if f.findErr != nil {
+		return nil, f.findErr
+	}
+	if in, ok := f.releases[tag]; ok {
+		return &gitlab.Release{TagName: tag, Description: in.Description}, nil
+	}
+	if f.existing[tag] {
+		return &gitlab.Release{TagName: tag, Description: "hand-made"}, nil
+	}
+	return nil, nil
+}
 
-func (m memState) ReleaseState(context.Context, string) (map[string]string, error) {
-	out := map[string]string{}
+type memState map[string]store.ReleaseRecord
+
+func (m memState) ReleaseState(context.Context, string) (map[string]store.ReleaseRecord, error) {
+	out := map[string]store.ReleaseRecord{}
 	for k, v := range m {
 		out[k] = v
 	}
 	return out, nil
 }
-func (m memState) SaveReleaseState(_ context.Context, _, tag, fp string) error {
-	m[tag] = fp
+func (m memState) SaveReleaseState(_ context.Context, _, tag string, r store.ReleaseRecord) error {
+	m[tag] = r
 	return nil
 }
 func (m memState) DeleteReleaseState(_ context.Context, _, tag string) error {
@@ -73,7 +89,7 @@ func TestSyncLifecycle(t *testing.T) {
 	src := &fakeSource{rels: []github.Release{rel("v2", "second"), rel("v1", "first"), {TagName: "v3", Draft: true}}}
 	dst := &fakeGitLab{releases: map[string]gitlab.ReleaseInput{}, existing: map[string]bool{}}
 	st := memState{}
-	job := Job{MirrorID: "m", Source: "o/r", Target: "mirrors/r"}
+	job := Job{MirrorID: "m", Source: "o/r", Target: "mirrors/r", Destination: "https://gl/mirrors/r"}
 
 	res, err := Sync(context.Background(), job, src, dst, st)
 	if err != nil || res.Created != 2 || len(dst.releases) != 2 {
@@ -174,5 +190,97 @@ func TestRewriteRefs(t *testing.T) {
 	}
 	if strings.Contains(out, "[[#9]") || strings.Contains(out, "[@example]") {
 		t.Errorf("double rewrite:\n%s", out)
+	}
+}
+
+// 改了 GitLab 地址后：旧记录不能当成「未变化」，新地址上没有的要重新创建，
+// 上游已删掉的不能再去新地址删（以前这里会撞上 GitLab 的 403）
+func TestSyncAfterDestinationChange(t *testing.T) {
+	src := &fakeSource{rels: []github.Release{rel("v2", "second"), rel("v1", "first")}}
+	old := &fakeGitLab{releases: map[string]gitlab.ReleaseInput{}, existing: map[string]bool{}}
+	st := memState{}
+	job := Job{MirrorID: "m", Source: "o/r", Target: "mirrors/r", Destination: "https://old/mirrors/r"}
+	if _, err := Sync(context.Background(), job, src, old, st); err != nil {
+		t.Fatal(err)
+	}
+
+	// 上游删掉 v1；同时 GitLab 换了地址，新实例上只有 v2（例如从旧实例导入过来的）
+	src.rels = []github.Release{rel("v2", "second"), rel("v3", "third")}
+	nw := &fakeGitLab{releases: map[string]gitlab.ReleaseInput{"v2": old.releases["v2"]}, existing: map[string]bool{}}
+	job.Destination = "https://new/mirrors/r"
+	res, err := Sync(context.Background(), job, src, nw, st)
+	if err != nil {
+		t.Fatalf("sync after move: %+v %v", res, err)
+	}
+	if res.Unchanged != 1 || res.Created != 1 || res.Deleted != 0 || len(res.Skipped) != 0 {
+		t.Errorf("result = %+v", res)
+	}
+	for _, c := range nw.calls {
+		if c == "delete v1" || c == "delete v2" {
+			t.Errorf("unexpected %q on new GitLab: %v", c, nw.calls)
+		}
+	}
+	if _, ok := nw.releases["v3"]; !ok {
+		t.Error("v3 should be created on the new GitLab")
+	}
+	if _, tracked := st["v1"]; tracked {
+		t.Error("v1 record should be dropped")
+	}
+	if st["v2"].Destination != job.Destination {
+		t.Errorf("v2 should be adopted at new destination: %+v", st["v2"])
+	}
+	if len(old.calls) != 2 { // 只有第一次同步的两次 create
+		t.Errorf("old GitLab must not be touched: %v", old.calls)
+	}
+
+	// 新地址上缺的 Release（旧记录、新实例上没有）要重新创建，而不是当成未变化
+	delete(nw.releases, "v2")
+	st["v2"] = store.ReleaseRecord{Fingerprint: st["v2"].Fingerprint, Destination: ""} // 旧版本留下的记录
+	res, err = Sync(context.Background(), job, src, nw, st)
+	if err != nil || res.Created != 1 || res.Unchanged != 1 {
+		t.Errorf("legacy record: %+v %v", res, err)
+	}
+	if _, ok := nw.releases["v2"]; !ok {
+		t.Error("v2 should be recreated on the new GitLab")
+	}
+}
+
+// 新地址上同名的 Release 不是 GitSync 建的：不认领，之后也不能删它
+func TestSyncAfterDestinationChangeKeepsManualRelease(t *testing.T) {
+	src := &fakeSource{rels: []github.Release{rel("v1", "first")}}
+	st := memState{"v1": {Fingerprint: "old", Destination: "https://old/mirrors/r"}}
+	dst := &fakeGitLab{releases: map[string]gitlab.ReleaseInput{}, existing: map[string]bool{"v1": true}}
+	job := Job{MirrorID: "m", Source: "o/r", Target: "mirrors/r", Destination: "https://new/mirrors/r"}
+	res, err := Sync(context.Background(), job, src, dst, st)
+	if err != nil || len(res.Skipped) != 1 {
+		t.Errorf("manual release should be skipped: %+v %v", res, err)
+	}
+	if _, tracked := st["v1"]; tracked {
+		t.Error("must not adopt a hand-made release")
+	}
+	src.rels = nil
+	Sync(context.Background(), job, src, dst, st)
+	for _, c := range dst.calls {
+		if strings.HasPrefix(c, "delete") {
+			t.Errorf("deleted a hand-made release: %v", dst.calls)
+		}
+	}
+}
+
+// 新地址上查不到结果（网络错误等）：这个标签本次不动，记录留到下次再确认
+func TestSyncAfterDestinationChangeLookupFails(t *testing.T) {
+	src := &fakeSource{rels: []github.Release{rel("v1", "first")}}
+	st := memState{"v1": {Fingerprint: "old", Destination: "https://old/mirrors/r"}}
+	dst := &fakeGitLab{releases: map[string]gitlab.ReleaseInput{}, existing: map[string]bool{}, findErr: errors.New("timeout")}
+	job := Job{MirrorID: "m", Source: "o/r", Target: "mirrors/r", Destination: "https://new/mirrors/r"}
+	res, err := Sync(context.Background(), job, src, dst, st)
+	if err == nil || len(res.Failed) != 1 {
+		t.Errorf("lookup failure should be reported: %+v %v", res, err)
+	}
+	if len(dst.calls) != 1 || dst.calls[0] != "find v1" {
+		t.Errorf("must not create/delete when unsure: %v", dst.calls)
+	}
+	if st["v1"].Destination != "https://old/mirrors/r" {
+		t.Errorf("record should be kept as is: %+v", st["v1"])
 	}
 }
