@@ -2,6 +2,7 @@ package syncer
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -164,7 +165,7 @@ func TestMirrorFailureReportsGitError(t *testing.T) {
 func TestCredentialsStayOutOfArgsAndLogs(t *testing.T) {
 	r := &runner{job: Job{TargetAuth: &Credential{URLPrefix: "https://gitlab.example.com/", Username: "oauth2", Token: "glpat-secret"}}}
 	env := strings.Join(r.env(), "\n")
-	if !strings.Contains(env, "GIT_CONFIG_KEY_1=http.https://gitlab.example.com/.extraHeader") {
+	if !strings.Contains(env, "=http.https://gitlab.example.com/.extraHeader\n") {
 		t.Errorf("missing extraHeader env:\n%s", env)
 	}
 	if strings.Contains(env, "glpat-secret") {
@@ -232,5 +233,56 @@ func TestTargetChangeReusesCache(t *testing.T) {
 	}
 	if got := git(t, cache, "config", "--get-all", "remote.gitlab.url"); got != newDst {
 		t.Errorf("remote.gitlab.url = %q", got)
+	}
+}
+
+// 日志超长时保留开头和结尾：失败原因总在最后，不能被截掉
+func TestLogKeepsHeadAndTail(t *testing.T) {
+	r := &runner{}
+	for i := 0; i < logHead+logTail+50; i++ {
+		r.appendLog(fmt.Sprintf("line %d", i))
+	}
+	r.appendLog("✗ the real error")
+	got := r.logLines()
+	if len(got) != logHead+1+logTail {
+		t.Fatalf("len = %d", len(got))
+	}
+	if got[0] != "line 0" || got[logHead] != "…（日志过长，省略中间 51 行）" || got[len(got)-1] != "✗ the real error" {
+		t.Errorf("head/marker/tail = %q / %q / %q", got[0], got[logHead], got[len(got)-1])
+	}
+
+	short := &runner{}
+	short.appendLog("a")
+	if got := short.logLines(); len(got) != 1 || got[0] != "a" {
+		t.Errorf("short log = %v", got)
+	}
+}
+
+func TestLFSLockHintsAndConfig(t *testing.T) {
+	for _, l := range []string{
+		`Locking support detected on remote "gitlab". Consider enabling it with:`,
+		`$ git config lfs.https://kami.kim/mirrors/rea.git/info/lfs.locksverify true`,
+		`Remote "gitlab" does not support the Git LFS locking API. Consider disabling it with:`,
+		`$ git config 'lfs.https://gitlab.example.com/g/p.git/info/lfs.locksverify' false`,
+	} {
+		if !isLFSLockHint(l) {
+			t.Errorf("should be hint: %q", l)
+		}
+	}
+	for _, l := range []string{
+		"batch response: Authorization error: https://gitlab.example.com/g/p.git/info/lfs/objects/batch",
+		"error: failed to push some references to 'https://gitlab.example.com/g/p.git'",
+	} {
+		if isLFSLockHint(l) {
+			t.Errorf("real error filtered: %q", l)
+		}
+	}
+
+	r := &runner{job: Job{TargetURL: "https://gitlab.example.com/g/p.git"}}
+	env := strings.Join(r.env(), "\n")
+	for _, want := range []string{"=lfs.locksverify\n", "=lfs.https://gitlab.example.com/g/p.git/info/lfs.locksverify\n"} {
+		if !strings.Contains(env, want) {
+			t.Errorf("env missing %q:\n%s", want, env)
+		}
 	}
 }

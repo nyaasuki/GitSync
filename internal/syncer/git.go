@@ -64,7 +64,7 @@ func Run(ctx context.Context, job Job, onProgress func(Progress)) (Result, error
 	start := time.Now()
 	r := &runner{job: job, onProgress: onProgress}
 	err := r.run(ctx)
-	return Result{RefsUpdated: r.refsUpdated, Log: r.log, Duration: time.Since(start)}, err
+	return Result{RefsUpdated: r.refsUpdated, Log: r.logLines(), Duration: time.Since(start)}, err
 }
 
 type runner struct {
@@ -72,8 +72,16 @@ type runner struct {
 	onProgress  func(Progress)
 	refsUpdated int
 	mu          sync.Mutex
-	log         []string
+	// 日志过长时保留开头 logHead 行和最后 logTail 行：出错信息总在末尾，不能被截掉
+	log     []string
+	tail    []string
+	dropped int
 }
+
+const (
+	logHead = 300
+	logTail = 100
+)
 
 func (r *runner) run(ctx context.Context) error {
 	if err := r.ensureRepo(ctx); err != nil {
@@ -126,6 +134,8 @@ func (r *runner) run(ctx context.Context) error {
 			return fmt.Errorf("拉取 LFS 对象失败: %w", err)
 		}
 		r.report(StageLFS, 95)
+		// 锁校验已在 env 里关闭：否则 --all 会对每个分支、标签各调一次 GitLab 的锁接口，
+		// 引用多时又慢又容易因个别请求出错而整体失败；镜像是强推，本来就不需要 LFS 锁
 		if _, err := r.git(ctx, []string{"lfs", "push", "--all", "gitlab"}, nil); err != nil {
 			return fmt.Errorf("推送 LFS 对象失败: %w", err)
 		}
@@ -179,7 +189,7 @@ func (r *runner) git(ctx context.Context, args []string, onPhase func(phase stri
 	var lastErrLine string
 	scanErr := scanLines(stderr, func(line string) {
 		line = strings.TrimSpace(r.redact(line))
-		if line == "" || isRemoteNoise(line) {
+		if line == "" || isRemoteNoise(line) || isLFSLockHint(line) {
 			return
 		}
 		if m := progressRe.FindStringSubmatch(line); m != nil {
@@ -198,7 +208,8 @@ func (r *runner) git(ctx context.Context, args []string, onPhase func(phase stri
 
 	waitErr := cmd.Wait()
 	for _, line := range strings.Split(strings.TrimSpace(r.redact(stdout.String())), "\n") {
-		if line != "" && !quiet {
+		// push --porcelain 里 '=' 开头的是没有变化的引用，分支标签多时会把日志刷满
+		if line != "" && !quiet && !strings.HasPrefix(line, "=\t") {
 			r.appendLog(line)
 		}
 	}
@@ -220,7 +231,12 @@ func (r *runner) env() []string {
 		}
 	}
 	// 第 0 项清空凭据助手：服务器上不能弹出 GCM / 1Password 之类的交互窗口
-	cfg := [][2]string{{"credential.helper", ""}}
+	// 关闭 LFS 锁校验：镜像推送用不到 LFS 锁，见 run 里 lfs push 的说明
+	cfg := [][2]string{{"credential.helper", ""}, {"lfs.locksverify", "false"}}
+	if r.job.TargetURL != "" {
+		// git-lfs 按 LFS 端点地址查这个配置，精确写一份，不依赖它对无地址键的回退
+		cfg = append(cfg, [2]string{"lfs." + r.job.TargetURL + "/info/lfs.locksverify", "false"})
+	}
 	for _, c := range creds {
 		basic := base64.StdEncoding.EncodeToString([]byte(c.Username + ":" + c.Token))
 		cfg = append(cfg, [2]string{"http." + c.URLPrefix + ".extraHeader", "Authorization: Basic " + basic})
@@ -252,12 +268,34 @@ func (r *runner) report(stage Stage, pct float64) {
 func (r *runner) appendLog(line string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	const maxLines = 400
-	if len(r.log) < maxLines {
+	if len(r.log) < logHead {
 		r.log = append(r.log, line)
-	} else if len(r.log) == maxLines {
-		r.log = append(r.log, "…（日志过长，已截断）")
+		return
 	}
+	r.tail = append(r.tail, line)
+	if len(r.tail) > logTail {
+		r.tail = r.tail[1:]
+		r.dropped++
+	}
+}
+
+func (r *runner) logLines() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := append([]string{}, r.log...)
+	if r.dropped > 0 {
+		out = append(out, fmt.Sprintf("…（日志过长，省略中间 %d 行）", r.dropped))
+	}
+	return append(out, r.tail...)
+}
+
+// isLFSLockHint：git-lfs 在锁校验没配置时会对每个引用打印一段「考虑开启/关闭锁校验」的提示，
+// 既不是错误也没用，而且会顶掉真正的报错行
+func isLFSLockHint(line string) bool {
+	return strings.HasPrefix(line, "Locking support detected on remote") ||
+		strings.Contains(line, "does not support the Git LFS locking API") ||
+		strings.Contains(line, "does not support the LFS locking API") ||
+		(strings.HasPrefix(line, "$ git config") && strings.Contains(line, ".locksverify"))
 }
 
 // isRemoteNoise：GitLab 每推一个新分支都会回一段「创建合并请求请访问……」的提示，
