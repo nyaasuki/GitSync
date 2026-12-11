@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-labelledby="title desc">
+  <title id="title">一次同步的四个阶段</title>
+  <desc id="desc">拉取（进度 0–45%）只取分支和标签；推送（45–90%）带 prune，上游删掉的引用 GitLab 也删；LFS（90–100%）在开启时执行；Releases 在推送成功后通过 API 同步，附件以链接挂载。</desc>
+
+  <rect width="1200" height="320" rx="24" fill="#0B0B0C"/>
+
+  <!-- 四段等宽轨道；百分比写在各列标签里（与界面进度条的映射一致） -->
+  <g id="progress">
+    <rect x="64" y="56" width="256" height="8" rx="4" fill="#F5F5F4"/>
+    <rect x="336" y="56" width="256" height="8" rx="4" fill="#A1A1A6"/>
+    <rect x="608" y="56" width="256" height="8" rx="4" fill="#5A5A5F"/>
+    <rect x="880" y="56" width="256" height="8" rx="4" fill="none" stroke="#FC6D26" stroke-width="2" stroke-dasharray="6 6"/>
+  </g>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif">
+    <g id="fetch" transform="translate(64 0)">
+      <text y="112" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#6E6E73">01 · 0–45%</text>
+      <text y="152" font-size="28" font-weight="700" fill="#F5F5F4">拉取</text>
+      <text y="196" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" fill="#D4D4D8">git fetch --prune</text>
+      <text y="240" font-size="20" fill="#A1A1A6">只取分支和标签</text>
+      <text y="272" font-size="20" fill="#A1A1A6">跳过 refs/pull/*</text>
+    </g>
+
+    <g id="push" transform="translate(336 0)">
+      <text y="112" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#6E6E73">02 · 45–90%</text>
+      <text y="152" font-size="28" font-weight="700" fill="#F5F5F4">推送</text>
+      <text y="196" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" fill="#D4D4D8">git push --prune</text>
+      <text y="240" font-size="20" fill="#A1A1A6">上游删掉的分支和标签</text>
+      <text y="272" font-size="20" fill="#A1A1A6">GitLab 上也删掉</text>
+    </g>
+
+    <g id="lfs" transform="translate(608 0)">
+      <text y="112" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#6E6E73">03 · 90–100%</text>
+      <text y="152" font-size="28" font-weight="700" fill="#F5F5F4">LFS</text>
+      <text y="196" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" fill="#D4D4D8">git lfs --all</text>
+      <text y="240" font-size="20" fill="#A1A1A6">开启 LFS 时执行</text>
+    </g>
+
+    <g id="releases" transform="translate(880 0)">
+      <text y="112" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#6E6E73">04 · 推送成功后</text>
+      <text y="152" font-size="28" font-weight="700" fill="#FC6D26">Releases</text>
+      <text y="196" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" fill="#D4D4D8">GitHub → GitLab API</text>
+      <text y="240" font-size="20" fill="#A1A1A6">附件以链接挂载</text>
+      <text y="272" font-size="20" fill="#A1A1A6">只改 GitSync 建的</text>
+    </g>
+  </g>
+</svg>

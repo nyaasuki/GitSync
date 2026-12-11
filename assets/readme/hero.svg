@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-labelledby="title desc">
+  <title id="title">GitSync：把 GitHub 仓库定时镜像到自建 GitLab</title>
+  <desc id="desc">左侧是项目名与一句话说明；右侧是一次镜像的引用清单：从 GitHub 拉取分支、标签和 LFS 对象，经本地 bare 缓存推送到 GitLab，GitHub 的 refs/pull 不会被镜像。</desc>
+
+  <rect width="1200" height="420" rx="24" fill="#0B0B0C"/>
+
+  <g id="title-block" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif">
+    <text x="64" y="92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" letter-spacing="2" fill="#8A8A8E">SELF-HOSTED MIRROR · GITHUB → GITLAB</text>
+    <text x="60" y="182" font-size="92" font-weight="700" letter-spacing="-2" fill="#F5F5F4">GitSync</text>
+    <text x="64" y="240" font-size="30" font-weight="600" fill="#F5F5F4">把 GitHub 仓库定时镜像到自建 GitLab</text>
+    <text x="64" y="282" font-size="22" fill="#A1A1A6">分支、标签、LFS 与 Releases，按计划或一键同步</text>
+    <text x="64" y="356" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#6E6E73">Go · React · SQLite · 单个二进制 · MIT</text>
+  </g>
+
+  <g id="mirror-manifest" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+    <!-- 竖向主干：GitHub 节点 → 缓存 → GitLab 节点，沿用 logo 的圆环端点 -->
+    <path d="M704 104 V346" stroke="#3A3A3E" stroke-width="4" stroke-linecap="round"/>
+    <path d="M704 230 H736" stroke="#3A3A3E" stroke-width="4" stroke-linecap="round"/>
+
+    <circle cx="704" cy="84" r="14" fill="none" stroke="#F5F5F4" stroke-width="6"/>
+    <text x="740" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="24" font-weight="700" fill="#F5F5F4">GitHub</text>
+    <text x="840" y="92" font-size="20" fill="#8A8A8E">owner/repo</text>
+
+    <rect x="736" y="126" width="400" height="200" rx="14" fill="#141416" stroke="#2A2A2E" stroke-width="2"/>
+    <text x="760" y="160" font-size="16" fill="#6E6E73">repos/&lt;id&gt;.git · bare 缓存</text>
+
+    <text x="760" y="202" font-size="20" fill="#F5F5F4">+refs/heads/*</text>
+    <text x="1112" y="202" font-size="20" text-anchor="end" fill="#A1A1A6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif">分支</text>
+
+    <text x="760" y="238" font-size="20" fill="#F5F5F4">+refs/tags/*</text>
+    <text x="1112" y="238" font-size="20" text-anchor="end" fill="#A1A1A6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif">标签</text>
+
+    <text x="760" y="274" font-size="20" fill="#F5F5F4">lfs objects</text>
+    <text x="1112" y="274" font-size="20" text-anchor="end" fill="#A1A1A6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif">可选</text>
+
+    <text x="760" y="310" font-size="20" fill="#5A5A5F">refs/pull/*</text>
+    <path d="M758 303 H898" stroke="#5A5A5F" stroke-width="2"/>
+    <text x="1112" y="310" font-size="20" text-anchor="end" fill="#5A5A5F" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif">不镜像</text>
+
+    <circle cx="704" cy="366" r="14" fill="none" stroke="#FC6D26" stroke-width="6"/>
+    <text x="740" y="374" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="24" font-weight="700" fill="#FC6D26">GitLab</text>
+    <text x="834" y="374" font-size="20" fill="#8A8A8E">group/repo</text>
+  </g>
+</svg>
